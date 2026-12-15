@@ -72,6 +72,8 @@ class Bird(pg.sprite.Sprite):
         self.rect = self.image.get_rect()
         self.rect.center = xy
         self.speed = 10
+        self.state = "normal"  # 追加：状態（"normal" or "hyper"）
+        self.hyper_life = 0    # 追加：無敵状態の発動時間
 
     def change_img(self, num: int, screen: pg.Surface):
         """
@@ -98,7 +100,12 @@ class Bird(pg.sprite.Sprite):
             self.rect.move_ip(-self.speed*sum_mv[0], -self.speed*sum_mv[1])
         if not (sum_mv[0] == 0 and sum_mv[1] == 0):
             self.dire = tuple(sum_mv)
-            self.image = self.imgs[self.dire]
+        self.image = self.imgs[self.dire]  # 変更：静止中も元の画像をベースにする
+        if self.state == "hyper":  # 追加：無敵状態の処理
+            self.image = pg.transform.laplacian(self.image)
+            self.hyper_life -= 1
+            if self.hyper_life < 0:
+                self.state = "normal"
         screen.blit(self.image, self.rect)
 
 
@@ -364,6 +371,11 @@ def main():
                 return 0
             if event.type == pg.KEYDOWN and event.key == pg.K_SPACE:
                 beams.add(Beam(bird))
+            if event.type == pg.KEYDOWN and event.key == pg.K_RSHIFT:  # 追加：右Shiftキー押下
+                if score.value > 100:  # 追加：スコアが100より大きい場合
+                    bird.state = "hyper"
+                    bird.hyper_life = 500
+                    score.value -= 100
 
             if event.type == pg.KEYDOWN and event.key == pg.K_RETURN: # Enterキーが押されたとき重力場を発動
                 if score.value > 200 and len(gravities) == 0: # スコアが200点を超えていて、重力場が発動していない場合
@@ -413,14 +425,18 @@ def main():
             score.value += 1  # 1点アップ
 
         for bomb in pg.sprite.spritecollide(bird, bombs, True):  # こうかとんと衝突した爆弾リスト
-            life.num -= 1  # ← 残機を1減らす
-            if life.num <= 0:  # ← 残機が0以下になったらゲームオーバー
-                bird.change_img(8, screen)  # こうかとん悲しみエフェクト
-                score.update(screen)
-                life.update(screen)
-                pg.display.update()
-                time.sleep(2)
-                return
+            if bird.state == "hyper":  # 追加：無敵状態の時
+                exps.add(Explosion(bomb, 50))  # 爆発エフェクト
+                score.value += 1  # 1点アップ
+            else:  # 通常時
+                life.num -= 1  # ← 残機を1減らす
+                if life.num <= 0:  # ← 残機が0以下になったらゲームオーバー
+                    bird.change_img(8, screen)  # こうかとん悲しみエフェクト
+                    score.update(screen)
+                    life.update(screen)
+                    pg.display.update()
+                    time.sleep(2)
+                    return
 
         bird.update(key_lst, screen)
         beams.update()
