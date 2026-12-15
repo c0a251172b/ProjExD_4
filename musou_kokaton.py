@@ -72,6 +72,8 @@ class Bird(pg.sprite.Sprite):
         self.rect = self.image.get_rect()
         self.rect.center = xy
         self.speed = 10
+        self.state = "normal"  # 追加：状態（"normal" or "hyper"）
+        self.hyper_life = 0    # 追加：無敵状態の発動時間
 
     def change_img(self, num: int, screen: pg.Surface):
         """
@@ -98,7 +100,12 @@ class Bird(pg.sprite.Sprite):
             self.rect.move_ip(-self.speed*sum_mv[0], -self.speed*sum_mv[1])
         if not (sum_mv[0] == 0 and sum_mv[1] == 0):
             self.dire = tuple(sum_mv)
-            self.image = self.imgs[self.dire]
+        self.image = self.imgs[self.dire]  # 変更：静止中も元の画像をベースにする
+        if self.state == "hyper":  # 追加：無敵状態の処理
+            self.image = pg.transform.laplacian(self.image)
+            self.hyper_life -= 1
+            if self.hyper_life < 0:
+                self.state = "normal"
         screen.blit(self.image, self.rect)
 
 
@@ -122,10 +129,11 @@ class Bomb(pg.sprite.Sprite):
         self.image.set_colorkey((0, 0, 0))
         self.rect = self.image.get_rect()
         # 爆弾を投下するemyから見た攻撃対象のbirdの方向を計算
-        self.vx, self.vy = calc_orientation(emy.rect, bird.rect)  
+        self.vx, self.vy = calc_orientation(emy.rect, bird.rect)
         self.rect.centerx = emy.rect.centerx
         self.rect.centery = emy.rect.centery+emy.rect.height//2
         self.speed = 6
+        self.state = "active"  # 追加機能3：爆弾の初期状態
 
     def update(self):
         """
@@ -214,13 +222,39 @@ class Explosion(pg.sprite.Sprite):
         if self.life < 0:
             self.kill()
 
+#追加機能２
+class Gravity(pg.sprite.Sprite):
+    """
+    重力場に関するクラス
+    """
+
+    def __init__(self, life: int):
+        """
+        重力場のSurfaceを生成する
+        引数 life：重力場の持続時間
+        """
+        super().__init__()
+        self.image = pg.Surface((WIDTH, HEIGHT)) # 画面全体と同じ大きさのSurfaceを作成
+        pg.draw.rect(self.image, (0,0,0), (0,0,WIDTH,HEIGHT)) # 黒色の四角形を描画
+        self.image.set_alpha(100) # 透明度を設定して半透明にする
+        self.rect = self.image.get_rect() # 重力場の当たり判定を設定
+        self.life = life # 重力場の持続時間を設定
+
+    def update(self):
+        """
+        重力場の持続時間を減らし、時間がなくなったら消去する
+        """
+
+        self.life -= 1 # 持続時間を1フレームずつ減らす
+        if self.life < 0: # 持続時間がなくなったら重力場を消す
+            self.kill()
 
 class Enemy(pg.sprite.Sprite):
     """
     敵機に関するクラス
     """
     imgs = [pg.image.load(f"fig/alien{i}.png") for i in range(1, 4)]
-    
+
     def __init__(self):
         super().__init__()
         self.image = pg.transform.rotozoom(random.choice(__class__.imgs), 0, 0.8)
@@ -261,12 +295,84 @@ class Score:
         self.image = self.font.render(f"Score: {self.value}", 0, self.color)
         screen.blit(self.image, self.rect)
 
+class Life:
+    """
+    残機数（ライフ）を表示するクラス
+    """
+    def __init__(self, num: int = 3):
+        self.num = num
+        self.image = pg.Surface((40, 40), pg.SRCALPHA)
+        points = [
+            (
+                16 * math.sin(t / 100) ** 3 + 20,
+                -(13 * math.cos(t / 100) - 5 * math.cos(2 * t / 100) - 2 * math.cos(3 * t / 100) - math.cos(4 * t / 100)) + 20,
+            )
+            for t in range(0, 628)
+        ]
+        pg.draw.polygon(self.image, (255, 0, 0), points)
+
+    def update(self, screen: pg.Surface):
+        for i in range(self.num):
+            rect = self.image.get_rect()
+            rect.center = (WIDTH - 50 - i * 50, HEIGHT - 50)
+            screen.blit(self.image, rect)
+
+# 追加機能3：電磁パルス（EMP）
+class EMP:
+    """
+    電磁パルス発動時に存在する敵機と爆弾を無効化するクラス
+    """
+    COST = 20  # 電磁パルスの消費スコア
+
+    def __init__(
+        self,
+        emys: pg.sprite.Group,
+        bombs: pg.sprite.Group,
+        screen: pg.Surface,
+    ) -> None:
+        """
+        敵機の爆弾投下を停止し、爆弾を無効化する
+        引数1 emys：敵機のグループ
+        引数2 bombs：爆弾のグループ
+        引数3 screen：画面Surface
+        """
+        # 敵機の無効化
+        for emy in emys:
+            if emy.interval != math.inf:
+                emy.interval = math.inf  # 爆弾投下間隔を無限大にする
+                emy.image = pg.transform.laplacian(emy.image)
+
+        # 爆弾の無効化
+        for bomb in bombs:
+            if bomb.state == "active":
+                bomb.speed /= 2  # 爆弾の速度を半分にする
+                bomb.state = "inactive"  # 爆弾を無効状態にする
+
+        # 半透明の黄色い画面を作成する
+        self.image = pg.Surface(screen.get_size())
+        self.image.fill((255, 255, 0))
+        self.image.set_alpha(128)
+
+        # 現在時刻から0.05秒後を表示終了時刻にする
+        self.end_time = pg.time.get_ticks() + 50
+
+    def draw(self, screen: pg.Surface) -> None:
+        """
+        画面全体に半透明の黄色い矩形を0.05秒間表示する
+        引数 screen：画面Surface
+        """
+        if pg.time.get_ticks() < self.end_time:
+            screen.blit(self.image, (0, 0))
+
 
 def main():
     pg.display.set_caption("真！こうかとん無双")
     screen = pg.display.set_mode((WIDTH, HEIGHT))
     bg_img = pg.image.load(f"fig/pg_bg.jpg")
     score = Score()
+    emp = None  # 追加機能3：電磁パルスの初期状態
+
+    life = Life(3)
 
     bird = Bird(3, (900, 400))
     bombs = pg.sprite.Group()
@@ -274,6 +380,8 @@ def main():
     shields = pg.sprite.Group()
     exps = pg.sprite.Group()
     emys = pg.sprite.Group()
+
+    gravities = pg.sprite.Group() # 重力場を管理するグループを作成
 
     tmr = 0
     clock = pg.time.Clock()
@@ -284,10 +392,28 @@ def main():
                 return 0
             if event.type == pg.KEYDOWN and event.key == pg.K_SPACE:
                 beams.add(Beam(bird))
+
+
             if event.type == pg.KEYDOWN and event.key == pg.K_s:
                 if score.value > 50 and len(shields) == 0:
                     shields.add(Shield(bird, 400))
                     score.value -= 50
+
+            if event.type == pg.KEYDOWN and event.key == pg.K_RSHIFT:
+                if score.value > 100:
+                    bird.state = "hyper"
+                    bird.hyper_life = 500
+                    score.value -= 100
+
+            if event.type == pg.KEYDOWN and event.key == pg.K_RETURN:
+                if score.value > 200 and len(gravities) == 0:
+                    score.value -= 200
+                    gravities.add(Gravity(400))
+
+            if event.type == pg.KEYDOWN and event.key == pg.K_e:
+                if score.value > EMP.COST:
+                    emp = EMP(emys, bombs, screen)
+                    score.value -= EMP.COST
         screen.blit(bg_img, [0, 0])
 
         if tmr%200 == 0:  # 200フレームに1回，敵機を出現させる
@@ -298,23 +424,46 @@ def main():
                 # 敵機が停止状態に入ったら，intervalに応じて爆弾投下
                 bombs.add(Bomb(emy, bird))
 
+        gravities.update() # 重力場の持続時間を更新
+
+        gravity_enemies = pg.sprite.groupcollide(gravities, emys, False, True) # 重力場と敵機の衝突を判定し、接触した敵機を消す
+        for gravity, enemies in gravity_enemies.items(): # 消去した敵機に爆発エフェクトを追加
+            for emy in enemies:
+                exps.add(Explosion(emy, 100))
+
+        gravity_bombs = pg.sprite.groupcollide(gravities, bombs, False, True) # 重力場と爆弾の衝突を判定し、接触した爆弾を消す
+        for gravity, bomb_list in gravity_bombs.items(): # 消去した爆弾に爆発エフェクトを追加
+            for bomb in bomb_list:
+                exps.add(Explosion(bomb, 50))
+
         for emy in pg.sprite.groupcollide(emys, beams, True, True).keys():  # ビームと衝突した敵機リスト
             exps.add(Explosion(emy, 100))  # 爆発エフェクト
             score.value += 10  # 10点アップ
             bird.change_img(6, screen)  # こうかとん喜びエフェクト
 
         for bomb in pg.sprite.groupcollide(bombs, beams, True, True).keys():  # ビームと衝突した爆弾リスト
+            # 追加機能3：無効化された爆弾は爆発せずに消滅する
+            if bomb.state == "inactive":
+                continue
+
             exps.add(Explosion(bomb, 50))  # 爆発エフェクト
             score.value += 1  # 1点アップ
 
         pg.sprite.groupcollide(bombs, shields, True, False)
 
         for bomb in pg.sprite.spritecollide(bird, bombs, True):  # こうかとんと衝突した爆弾リスト
-            bird.change_img(8, screen)  # こうかとん悲しみエフェクト
-            score.update(screen)
-            pg.display.update()
-            time.sleep(2)
-            return
+            if bird.state == "hyper":  # 追加：無敵状態の時
+                exps.add(Explosion(bomb, 50))  # 爆発エフェクト
+                score.value += 1  # 1点アップ
+            else:  # 通常時
+                life.num -= 1  # ← 残機を1減らす
+                if life.num <= 0:  # ← 残機が0以下になったらゲームオーバー
+                    bird.change_img(8, screen)  # こうかとん悲しみエフェクト
+                    score.update(screen)
+                    life.update(screen)
+                    pg.display.update()
+                    time.sleep(2)
+                    return
 
         bird.update(key_lst, screen)
         beams.update()
@@ -327,7 +476,16 @@ def main():
         bombs.draw(screen)
         exps.update()
         exps.draw(screen)
+
+        gravities.draw(screen) # 重力場を画面に表示
+
         score.update(screen)
+
+        # 追加機能3：電磁パルスの発動演出を描画する
+        if emp is not None:
+            emp.draw(screen)
+
+        life.update(screen)
         pg.display.update()
         tmr += 1
         clock.tick(50)
