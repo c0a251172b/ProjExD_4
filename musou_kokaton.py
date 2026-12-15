@@ -169,14 +169,14 @@ class Beam(pg.sprite.Sprite):
     """
     ビームに関するクラス
     """
-    def __init__(self, bird: Bird):
+    def __init__(self, bird: Bird, angle0: float = 0):
         """
         ビーム画像Surfaceを生成する
         引数 bird：ビームを放つこうかとん
         """
         super().__init__()
         self.vx, self.vy = bird.dire
-        angle = math.degrees(math.atan2(-self.vy, self.vx))
+        angle = math.degrees(math.atan2(-self.vy, self.vx)) + angle0  # 基本角度に指定角度angle0を加算
         self.image = pg.transform.rotozoom(pg.image.load(f"fig/beam.png"), angle, 1.0)
         self.vx = math.cos(math.radians(angle))
         self.vy = -math.sin(math.radians(angle))
@@ -194,6 +194,25 @@ class Beam(pg.sprite.Sprite):
         if check_bound(self.rect) != (True, True):
             self.kill()
 
+class NeoBeam:
+    """
+    弾幕（複数方向ビーム）に関するクラス
+    """
+    def __init__(self, bird: Bird, num: int):
+        """
+        弾幕の初期設定を行う
+        引数1 bird：ビームを放つこうかとん
+        引数2 num：一度に発射するビーム数
+        """
+        self.bird = bird
+        self.num = num
+
+    def gen_beams(self) -> list[Beam]:
+        """
+        -50度～+50度の範囲で指定ビーム数のBeamインスタンスを生成しリストで返す
+        """
+        step = 100 // (self.num - 1) # 全体の角度幅100度を「ビームの本数-1」で割って角度の間隔を求める
+        return [Beam(self.bird, angle) for angle in range(-50, +51, step)]  # +50度まで含めるため上限は51
 
 class Explosion(pg.sprite.Sprite):
     """
@@ -391,7 +410,10 @@ def main():
             if event.type == pg.QUIT:
                 return 0
             if event.type == pg.KEYDOWN and event.key == pg.K_SPACE:
-                beams.add(Beam(bird))
+                if key_lst[pg.K_LSHIFT]:  # 左Shiftキーを押しながらスペースキーで弾幕発射
+                    beams.add(NeoBeam(bird, 5).gen_beams())
+                else:  # 通常時は正面に1発のみ発射
+                    beams.add(Beam(bird))
 
 
             if event.type == pg.KEYDOWN and event.key == pg.K_s:
